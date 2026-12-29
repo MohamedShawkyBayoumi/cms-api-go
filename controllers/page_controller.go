@@ -1,86 +1,134 @@
 package controllers
 
 import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"cms-backend/models"
+	"cms-backend/utils"
+
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// TODO: Import required packages:
-// - models package for Page struct
-// - utils package for error handling
-// - net/http for status codes
-// - strconv for string to uint conversion
-// - gin-gonic/gin for web framework
-// - gorm.io/gorm for database operations
+func pageError(c *gin.Context, code int, message string) {
+	c.JSON(code, utils.HTTPError{Code: code, Message: message})
+}
 
-// GetPages retrieves all pages
+func pageDBError(c *gin.Context, err error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		pageError(c, http.StatusNotFound, "Page not found")
+		return
+	}
+	_ = c.Error(err)
+	pageError(c, http.StatusInternalServerError, "Database operation failed")
+}
+
+func findPage(c *gin.Context, db *gorm.DB) (*models.Page, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 31)
+	if err != nil || id == 0 {
+		pageError(c, http.StatusBadRequest, "Invalid page ID")
+		return nil, false
+	}
+	var page models.Page
+	if err := db.First(&page, uint(id)).Error; err != nil {
+		pageDBError(c, err)
+		return nil, false
+	}
+	return &page, true
+}
+
+// GetPages returns all CMS pages.
 func GetPages(c *gin.Context) {
-	// TODO: Get database instance from context
-
-	// TODO: Declare pages slice variable
-
-	// TODO: Query all pages from database
-
-	// TODO: Handle potential database errors
-
-	// TODO: Return success response with pages
+	db := c.MustGet("db").(*gorm.DB)
+	var pages []models.Page
+	if err := db.Find(&pages).Error; err != nil {
+		pageDBError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, pages)
 }
 
-// GetPage retrieves a specific page by ID
+// GetPage retrieves a page by ID.
 func GetPage(c *gin.Context) {
-	// TODO: Get database instance from context
-
-	// TODO: Get ID parameter and convert to uint
-
-	// TODO: Declare page variable
-
-	// TODO: Query page from database
-
-	// TODO: Handle potential database errors
-
-	// TODO: Return success response with page
+	db := c.MustGet("db").(*gorm.DB)
+	if page, ok := findPage(c, db); ok {
+		c.JSON(http.StatusOK, page)
+	}
 }
 
-// CreatePage creates a new page
+// CreatePage accepts only the title and content from the client.
 func CreatePage(c *gin.Context) {
-	// TODO: Get database instance from context
-
-	// TODO: Declare page variable
-
-	// TODO: Bind JSON request body:
-
-	// TODO: Start transaction:
-
-	// TODO: Create page in database:
-
-	// TODO: Commit transaction and return response:
+	var input struct {
+		Title   string `json:"title" binding:"required,max=255"`
+		Content string `json:"content" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		pageError(c, http.StatusBadRequest, "Title and content are required. Title must be at most 255 characters.")
+		return
+	}
+	db := c.MustGet("db").(*gorm.DB)
+	page := models.Page{Title: input.Title, Content: input.Content}
+	if err := db.Create(&page).Error; err != nil {
+		pageDBError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, page)
 }
 
-// UpdatePage updates an existing page by ID
+// UpdatePage changes only the supplied fields and returns the saved page.
 func UpdatePage(c *gin.Context) {
-	// TODO: Get database instance from context
-
-	// TODO: Convert string ID to uint:
-
-	// TODO: Find existing page:
-
-	// TODO: Bind JSON update data:
-
-	// TODO: Update page fields:
-
-	// TODO: Start transaction and save:
-
-	// TODO: Return success response:
+	db := c.MustGet("db").(*gorm.DB)
+	page, ok := findPage(c, db)
+	if !ok {
+		return
+	}
+	var input struct {
+		Title   *string `json:"title" binding:"omitempty,min=1,max=255"`
+		Content *string `json:"content" binding:"omitempty,min=1"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || (input.Title == nil && input.Content == nil) {
+		pageError(c, http.StatusBadRequest, "Provide a non-empty title or content. Title must be at most 255 characters.")
+		return
+	}
+	changes := make(map[string]any)
+	if input.Title != nil {
+		changes["title"] = *input.Title
+	}
+	if input.Content != nil {
+		changes["content"] = *input.Content
+	}
+	result := db.Model(page).Clauses(clause.Returning{}).Updates(changes)
+	if !pageWriteSucceeded(c, result) {
+		return
+	}
+	c.JSON(http.StatusOK, page)
 }
 
-// DeletePage deletes a page by ID
+// DeletePage permanently removes the requested page.
 func DeletePage(c *gin.Context) {
-	// TODO: Get database instance from context
+	db := c.MustGet("db").(*gorm.DB)
+	page, ok := findPage(c, db)
+	if !ok {
+		return
+	}
+	if !pageWriteSucceeded(c, db.Delete(page)) {
+		return
+	}
+	c.JSON(http.StatusOK, utils.MessageResponse{Message: "Page deleted"})
+}
 
-	// TODO: Convert string ID to uint:
-
-	// TODO: Check if page exists:
-
-	// TODO: Start transaction and delete:
-
-	// TODO: Return success response:
+// A concurrent delete can remove the page after findPage succeeds.
+func pageWriteSucceeded(c *gin.Context, result *gorm.DB) bool {
+	if result.Error != nil {
+		pageDBError(c, result.Error)
+		return false
+	}
+	if result.RowsAffected == 0 {
+		pageDBError(c, gorm.ErrRecordNotFound)
+		return false
+	}
+	return true
 }
