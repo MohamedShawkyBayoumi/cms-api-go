@@ -1,95 +1,52 @@
 package integration
 
 import (
-	"cms-backend/models"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
+	"fmt"
 	"testing"
+
+	"cms-backend/models"
+	"github.com/stretchr/testify/require"
 )
 
-// TODO: Import required packages for:
-// - JSON handling
-// - HTTP testing
-// - URL manipulation
-// - String formatting
-// - Your application models
-// - Testing package
-
-/*
-POST INTEGRATION TESTS
-
-These tests verify the complete flow of post operations through the API,
-including relationships with media items.
-Each test should:
-1. Start with a clean database
-2. Set up required relationships (media)
-3. Perform post operations
-4. Verify responses and relationships
-*/
-
 func TestPostIntegration(t *testing.T) {
-	// TODO: Clear Database
-	// - Clear all tables before starting tests
-
-	// TODO: Create Test Media
-	// - Create media item to use in posts
-	// - Store media ID for later use
-
-	t.Run("Create Post with Media", func(t *testing.T) {
-		// TODO: Create Post with Media
-	})
-
-	t.Run("Get Posts with Filter", func(t *testing.T) {
-		// TODO: Get Posts with Filter
-	})
-}
-
-// Helper function to create test media
-func createTestMedia(t *testing.T) uint {
-	body := `{
-		"url": "http://example.com/test.jpg",
-		"type": "image"
-	}`
-
-	req := httptest.NewRequest("POST", "/api/v1/media", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusCreated {
-		t.Fatalf("Failed to create test media, status: %d, body: %s", w.Code, w.Body.String())
+	a := setup(t)
+	item := a.createMedia()
+	body := fmt.Sprintf(`{"title":"Go Basics","author":"Ada","content":"Body","media_ids":[%d]}`, item.ID)
+	var post models.Post
+	require.NoError(t, json.Unmarshal(a.request("POST", "/posts", body, 201), &post))
+	require.NotZero(t, post.ID)
+	path := fmt.Sprintf("/posts/%d", post.ID)
+	read := func() models.Post {
+		t.Helper()
+		var got models.Post
+		require.NoError(t, json.Unmarshal(a.request("GET", path, "", 200), &got))
+		return got
 	}
+	linked := read()
+	require.Len(t, linked.Media, 1)
+	require.Equal(t, item.ID, linked.Media[0].ID)
+	a.count("post_media", 1)
 
-	var response models.Media
-	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
-		t.Fatalf("Failed to create test media: %v", err)
-	}
+	// Each decoy matches only one of the two filters.
+	a.request("POST", "/posts", `{"title":"Go Basics","author":"Lin","content":"Body"}`, 201)
+	a.request("POST", "/posts", `{"title":"SQL","author":"Ada","content":"Body"}`, 201)
+	var filtered []models.Post
+	require.NoError(t, json.Unmarshal(a.request("GET", "/posts?title=go%20b&author=Ada", "", 200), &filtered))
+	require.Len(t, filtered, 1)
+	require.Equal(t, post.ID, filtered[0].ID)
 
-	return response.ID
+	a.request("PUT", path, `{"title":"Rollback","media_ids":[99999]}`, 400)
+	require.Equal(t, "Go Basics", read().Title)
+	a.request("PUT", path, `{"title":"Updated"}`, 200)
+	require.Len(t, read().Media, 1)
+	a.request("PUT", path, `{"media_ids":[]}`, 200)
+	a.count("post_media", 0)
+	a.request("PUT", path, body, 200)
+	a.count("post_media", 1)
+	a.request("DELETE", path, "", 200)
+	a.request("GET", path, "", 404)
+	a.count("post_media", 0)
+	a.count("media", 1)
+	a.count("posts", 2)
 }
-
-/*
-TESTING HINTS:
-1. Request Creation:
-   - Use proper JSON formatting for relationships
-   - Handle URL encoding for query parameters
-   - Set appropriate headers
-
-2. Response Validation:
-   - Check both status codes and response content
-   - Verify relationship data is correct
-   - Validate filtered results carefully
-
-3. Test Data:
-   - Create meaningful test data
-   - Handle relationships properly
-   - Clean up between tests
-
-4. Error Cases to Consider:
-   - Invalid media IDs
-   - Missing required fields
-   - Invalid filter parameters
-   - Non-existent relationships
-*/

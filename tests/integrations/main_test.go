@@ -1,121 +1,88 @@
 package integration
 
 import (
+	"fmt"
+	"net"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
+	"cms-backend/models"
+	"cms-backend/routes"
 	"github.com/gin-gonic/gin"
+	"github.com/joho/godotenv"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
-// TODO: Import required packages for:
-// - Database (gorm, postgres driver)
-// - Gin framework
-// - Testing
-// - Logging
-// - OS operations
-// - Your application packages (models, routes)
-
-// TODO: Define package-level variables for:
-// - Test database connection
-// - Gin router instance
-
-// router is declared so the provided integration-test scaffolding compiles.
-// TODO: Initialize it in setup before enabling the integration tests.
-var router *gin.Engine
-
-/*
-INTEGRATION TEST SETUP GUIDE
-
-This file sets up the integration test environment for your CMS backend.
-It handles database connections, schema migrations, and cleanup.
-
-Key Components:
-1. Test database connection
-2. Router setup
-3. Schema migrations
-4. Test cleanup
-*/
-
-func TestMain(m *testing.M) {
-	//TODO: Implement TestMain
-	// STEP 1: Environment Setup
-	// - Call setup() function
-
-	// STEP 2: Run Tests
-	// - Execute all integration tests
-
-	// STEP 3: Cleanup
-	// - Call cleanup() function
-	// - Exit with test result code
+type api struct {
+	t      *testing.T
+	db     *gorm.DB
+	router *gin.Engine
 }
 
-func setup() {
-	//TODO: Implement setup
-	// STEP 1: Configure Gin
-	// - Set Gin to test mode for integration testing
+func setup(t *testing.T) api {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("PostgreSQL integration test")
+	}
+	env, err := godotenv.Read("../../.env.test")
+	if !os.IsNotExist(err) {
+		require.NoError(t, err)
+	}
+	get := func(key, fallback string) string {
+		if v := os.Getenv(key); v != "" {
+			return v
+		}
+		if v := env[key]; v != "" {
+			return v
+		}
+		return fallback
+	}
+	name := get("TEST_DB_NAME", "cms_test")
+	require.True(t, strings.HasSuffix(name, "_test"), "TEST_DB_NAME must end in _test")
+	dsn := url.URL{Scheme: "postgres", Host: net.JoinHostPort(get("TEST_DB_HOST", "127.0.0.1"), get("TEST_DB_PORT", "5432")), User: url.UserPassword(get("TEST_DB_USER", "postgres"), get("TEST_DB_PASSWORD", "postgres")), Path: "/" + name, RawQuery: "sslmode=disable&connect_timeout=5"}
+	db, err := gorm.Open(postgres.Open(dsn.String()), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
 
-	// STEP 2: Database Connection
-	// - Load ../../.env.test with godotenv.Load; ignore the error if it is absent
-	// - Read TEST_DB_HOST, TEST_DB_USER, TEST_DB_PASSWORD, TEST_DB_NAME, and TEST_DB_PORT
-	// - Fall back to 127.0.0.1/postgres/postgres/cms_test/5432 for unset variables
-	// - Define test database connection string from those values
-	// - Connect to test database using GORM
-	// - Store connection in testDB variable
-	// - Handle connection errors
-
-	// STEP 3: Schema Migration
-	// - Migrate all model schemas:
-	//   * Media
-	//   * Page
-	//   * Post
-	//   * Any join tables
-
-	// STEP 4: Router Setup
-	// - Initialize Gin router
-	// - Set up routes with test database
+	// Each test owns a schema inside a transaction. Rollback removes the schema
+	// and all its data even if an assertion fails. Never truncate shared tables.
+	tx := db.Begin()
+	require.NoError(t, tx.Error)
+	t.Cleanup(func() { require.NoError(t, tx.Rollback().Error) })
+	var actual string
+	require.NoError(t, tx.Raw("SELECT current_database()").Scan(&actual).Error)
+	require.Equal(t, name, actual)
+	schema := fmt.Sprintf("cms_run_%d", time.Now().UnixNano())
+	require.NoError(t, tx.Exec("CREATE SCHEMA "+schema).Error)
+	require.NoError(t, tx.Exec("SET LOCAL search_path TO "+schema).Error)
+	require.NoError(t, tx.AutoMigrate(&models.Page{}, &models.Media{}, &models.Post{}))
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	routes.InitializeRoutes(router, tx)
+	return api{t, tx, router}
 }
 
-func cleanup() {
-	//TODO: Implement cleanup
-	// STEP 1: Database Cleanup
-	// - Get underlying SQL database
-	// - Drop all tables in correct order:
-	//   1. Junction tables (post_media)
-	//   2. Main tables (posts, media, pages)
-
-	// STEP 2: Connection Cleanup
-	// - Close database connection
-	// - Handle any cleanup errors
+func (a api) request(method, path, body string, status int) []byte {
+	a.t.Helper()
+	req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	a.router.ServeHTTP(w, req)
+	require.Equal(a.t, status, w.Code, w.Body.String())
+	return w.Body.Bytes()
 }
 
-func clearTables() {
-	//TODO: Implement clearTables
-	// STEP 1: Data Cleanup
-	// - Delete all data from tables in correct order:
-	//   1. Junction tables first
-	//   2. Main tables next
-	// - Maintain referential integrity
+func (a api) count(table string, want int64) {
+	a.t.Helper()
+	var n int64
+	require.NoError(a.t, a.db.Table(table).Count(&n).Error)
+	require.Equal(a.t, want, n, table)
 }
-
-/*
-TESTING HINTS:
-1. Database Connection:
-   - Use a separate test database
-   - Consider environment variables for credentials
-   - Handle connection errors properly
-
-2. Table Management:
-   - Drop tables in correct order (foreign key constraints)
-   - Clear data between tests
-   - Consider using transactions for tests
-
-3. Error Handling:
-   - Log setup/cleanup errors
-   - Ensure proper resource cleanup
-   - Handle database operation errors
-
-4. Best Practices:
-   - Use constants for connection strings
-   - Consider test helper functions
-   - Add proper logging for debugging
-   - Document any required setup steps
-*/
