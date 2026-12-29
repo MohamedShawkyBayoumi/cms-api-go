@@ -11,7 +11,7 @@ import (
 // ConnectDB initializes the database connection
 func ConnectDB() (*gorm.DB, error) {
 	dbUser := getEnv("DB_USER", "postgres")
-	dbPassword := getEnv("DB_PASSWORD", "postgres")
+	dbPassword := getEnv("DB_PASSWORD", "somepassword")
 	dbName := getEnv("DB_NAME", "cms")
 	dbHost := getEnv("DB_HOST", "127.0.0.1")
 	dbPort := getEnv("DB_PORT", "5432")
