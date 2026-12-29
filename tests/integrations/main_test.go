@@ -27,6 +27,16 @@ type api struct {
 
 func setup(t *testing.T) api {
 	t.Helper()
+	tx := testSchema(t)
+	require.NoError(t, tx.AutoMigrate(&models.Page{}, &models.Media{}, &models.Post{}))
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	routes.InitializeRoutes(router, tx)
+	return api{t, tx, router}
+}
+
+func testSchema(t *testing.T) *gorm.DB {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("PostgreSQL integration test")
 	}
@@ -63,11 +73,7 @@ func setup(t *testing.T) api {
 	schema := fmt.Sprintf("cms_run_%d", time.Now().UnixNano())
 	require.NoError(t, tx.Exec("CREATE SCHEMA "+schema).Error)
 	require.NoError(t, tx.Exec("SET LOCAL search_path TO "+schema).Error)
-	require.NoError(t, tx.AutoMigrate(&models.Page{}, &models.Media{}, &models.Post{}))
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	routes.InitializeRoutes(router, tx)
-	return api{t, tx, router}
+	return tx
 }
 
 func (a api) request(method, path, body string, status int) []byte {
