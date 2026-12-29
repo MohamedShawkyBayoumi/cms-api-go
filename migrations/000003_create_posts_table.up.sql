@@ -1,12 +1,16 @@
--- TODO: Create posts table
--- - Add primary key id column as SERIAL
--- - Add required title column with varchar(255)
--- - Add required content column as text
--- - Add optional author column
--- - Add timestamps for created_at and updated_at
+CREATE TABLE posts (
+    id SERIAL PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    content TEXT NOT NULL,
+    author VARCHAR(100),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
 
--- TODO: Create post_media junction table
--- - Add composite primary key (post_id, media_id)
--- - Add foreign key constraint for post_id referencing posts table
--- - Add foreign key constraint for media_id referencing media table
--- - Add cascade delete for both foreign keys
+CREATE TABLE post_media (
+    post_id INTEGER REFERENCES posts(id) ON DELETE CASCADE,
+    media_id INTEGER REFERENCES media(id) ON DELETE CASCADE,
+    PRIMARY KEY (post_id, media_id)
+);
+
+CREATE INDEX post_media_media_id_idx ON post_media (media_id);
