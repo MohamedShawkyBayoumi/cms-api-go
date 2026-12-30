@@ -2,7 +2,6 @@
 package main
 
 import (
-	"cms-backend/models"
 	"cms-backend/routes"
 	"cms-backend/utils"
 	"log"
@@ -22,7 +21,7 @@ func main() {
 	// Initialize database connection
 	db, err := utils.ConnectDB()
 	if err != nil {
-		log.Fatalf("Could not connect to the database: %v", err)
+		log.Fatalf("Could not initialize the database: %v", err)
 	}
 
 	// Get the underlying *sql.DB instance and defer its closure
@@ -32,19 +31,8 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	// Get the environment variable
-	env := getEnv("ENV", "development")
-
-	// Conditionally run AutoMigrate in development environment
-	if env == "development" {
-		log.Println("Running AutoMigrate...")
-		if err := db.AutoMigrate(&models.Page{}, &models.Post{}, &models.Media{}); err != nil {
-			log.Fatalf("Failed to automigrate database: %v", err)
-		}
-	}
-
 	// Set Gin mode based on environment
-	if env == "production" {
+	if os.Getenv("ENV") == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	}
 

@@ -93,10 +93,15 @@ migrate -path ./migrations -database "$MIGRATION_URL" up
 ENV=production go run .
 ```
 
-Production mode disables automatic migration and enables Gin release mode. The current database connection disables TLS and the API has no authentication. Configure transport security and access control before exposing the service publicly.
+### Database startup settings
 
-## Assignment materials
+`utils.ConnectDB()` reads `ENV` and `DB_SSLMODE`. Leave `DB_SSLMODE` unset to use the environment default.
 
-- [Project overview](docs/project-overview.md)
-- [Implementation instructions](docs/instructions.md)
-- [Assessment rubric](docs/rubric.md)
+| ENV | Default SSL mode | Schema updates |
+| --- | --- | --- |
+| `development` (default) | `disable` | GORM runs AutoMigrate for Page, Post, and Media. A migration failure stops startup. |
+| `production` | `require` | Startup skips AutoMigrate. Apply the SQL migrations before starting the API. |
+
+Production requires a TLS-capable PostgreSQL server. Set `DB_SSLMODE=verify-full` with a trusted CA and a matching database hostname to verify server identity. Production accepts only `require`, `verify-ca`, or `verify-full`. An unsupported `ENV` stops startup. The migration CLI uses its own connection URL, so set its SSL mode separately.
+
+Production mode enables Gin release mode. The API has no built-in authentication. Configure access control before exposing it publicly.
